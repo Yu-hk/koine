@@ -6,13 +6,32 @@ without DeepSeek Harness.
 
 ## What it exposes
 
-| Tool | Purpose |
-| --- | --- |
-| `bridge_discover` | Find candidate API documents in a project or on a running service, ranked with evidence |
-| `bridge_extract` | Read a contract from a directory, an exported OpenAPI document, or a live URL, and write `bridge-contract.json` |
-| `bridge_generate` | Generate a client, server skeleton or contract test suite: `java-client`, `python-client`, `python-async-client`, `typescript-client`, `java-server`, `python-server`, `python-contract-tests` |
-| `bridge_check` | Compare two contracts and grade the drift; `failOn` turns it into a gate |
-| `bridge_validate` | Check a contract structurally without generating anything; returns one-line errors naming each problem |
+| Tool | Annotations | Purpose |
+| --- | --- | --- |
+| `bridge_discover` | `readOnly` | Find candidate API documents (OpenAPI/Swagger JSON & YAML, Markdown pointers) in a project or on a running service, ranked with evidence |
+| `bridge_extract` | `idempotent` | Read a contract from a directory, an exported OpenAPI JSON/YAML document, or a live URL, and write `bridge-contract.json` (emits `notifications/resources/list_changed`) |
+| `bridge_generate` | `idempotent` | Generate a client, server skeleton, or contract test suite (`java-client`, `python-client`, `python-async-client`, `typescript-client`, `go-client`, `java-server`, `python-server`, `typescript-server`, `python-contract-tests`, `python-client-tests`) plus `.bridge-manifest.json` |
+| `bridge_check` | `readOnly` | Compare two contracts and grade the drift; `failOn` turns it into a gate (`isError: true` when tripped) |
+| `bridge_validate` | `readOnly` | Check a contract structurally without generating anything; returns one-line errors naming each problem |
+| `bridge_sync` | `idempotent` | Sync multiple services and targets declaratively from `koine.config.json`, skipping unchanged outputs via `.bridge-manifest.json` hashes |
+
+Every tool returns both human-readable `content` and machine-readable `structuredContent`.
+
+## Prompts
+
+Three built-in MCP prompts encode the recommended workflows directly in the server (`prompts/list`, `prompts/get`):
+
+- **`compose-contract`**: Guides the model through the 5-step loop for frameworks without a static extractor.
+- **`api-drift-review`**: Runs `bridge_check` (`failOn: "breaking"`) and summarizes migration impact.
+- **`bootstrap-bridge`**: Runs `discover → extract → generate` end to end and reports the compiler verification command.
+
+## Security & Sandbox Environment Variables
+
+- `BRIDGE_MCP_ROOT`: Workspace root for contract resource discovery. When unset, the server automatically queries the client via MCP `roots/list` if supported.
+- `BRIDGE_MCP_SANDBOX=1`: Restricts all file writes (`bridge_extract`, `bridge_generate`) strictly to the active workspace roots.
+- `BRIDGE_MCP_ALLOWED_DIRS`: Explicit path-delimited write allowlist (`;` on Windows, `:` on POSIX).
+- `BRIDGE_MCP_ALLOWED_HOSTS`: Optional comma-separated host allowlist for remote URL fetching. IPv4/IPv6 link-local addresses (`169.254.*`, `fe80::*`) are always refused.
+- `mcp/server.json`: MCP Registry manifest describing the server and its environment variables.
 
 Contract arguments accept three shapes everywhere: a contract file, a project directory (extracted
 first), or an `http(s)` URL of a running service.

@@ -11,6 +11,24 @@
 
 版本纪律：**generated** 或 **service** 的可见变更算 minor 或 major；两者都不变的修复算 patch；IR 变更以及删除工具参数必须 major 并附迁移说明。
 
+## 未发布（Unreleased）
+
+### 生成的代码
+
+- **新增 `go-client` 目标。** 新增 `lib/gen-go.js`，产出纯 Go 1.22+ 标准库零依赖客户端（`go.mod`、`models.go`、`client.go`、`README-BRIDGE.md`），支持可空指针字段、枚举、辨别式联合接口、`multipart/form-data`、SSE `EventStream`、鉴权凭据与泛型 `DecodeError[T]`。
+- **新增 `typescript-server` 目标。** 在 `lib/gen-server.js` 中新增 `generateTypeScriptServer`，产出 `models.ts`、`server.ts`（强类型 `<Service>Handlers` 接口、`ROUTES` 路由元数据表与框架无关的 Web Fetch 路由分发器 `create<Service>Router`）及 `README-BRIDGE.md`。
+
+### 工具
+
+- **零依赖 OpenAPI YAML 解析支持。** 新增 `lib/yaml.js`，本地与远程的 `openapi.yaml` / `openapi.yml` / `swagger.yaml` / `swagger.yml` 均直接解析并标记为 `high` 可信，不再报 `unsupported`；同时 `modelsOf` 支持带环检测的多层嵌套 `allOf` 继承展开。
+- **独立 `koine` CLI 与声明式同步（`koine.config.json`）。** 新增 `bin/koine.mjs`（`discover` / `extract` / `generate` / `check` / `validate` / `sync`）与 `lib/sync.js`，提供标准 CI 退出码（`0` 通过、`1` 门禁/校验/过期检查失败、`2` 参数或运行异常），并结合 `.bridge-manifest.json` 的契约哈希实现增量跳过与 `--check` 过期检查。
+- **修复 OpenAPI 3.1 可空类型数组解析。** `lib/openapi.js` 的 `typeOf` 先解包 `type: ["string", "null"]` 再做标量映射，避免误退化为 `json`。
+- **MCP 服务器与插件行为对齐。** `mcp/server.mjs` 的 `bridge_generate` 补齐 `assertWritableTarget` 非空目录保护、`overwrite` 参数、`.bridge-manifest.json` 写入与正确的文件计数；`bridge_extract` 默认将契约写入 `projectDir` 内部；`bridge_check` 补充差异明细并在触发 `failOn` 门禁时返回 MCP `isError: true`。同时修复了 `index.js` 中 `bridge_validate` 传入 URL 时的路径处理。
+
+### 仓库
+
+- **测试分层（内核 vs 运行时）。** `test/smoke.mjs --core` 与 `scripts/verify-all.mjs --core` 可在无内置 Python 运行时与 `vendor/` 的环境中运行完整契约/CLI/MCP/文档校验；新增 `scripts/check-cli.mjs` 并在 `package.json` 中补充 `test` / `verify:core` 等脚本。
+
 ## 1.1.0
 
 ### 生成的代码

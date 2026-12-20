@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
+const coreOnly = process.argv.includes('--core')
 const urlIndex = process.argv.indexOf('--url')
 const serviceUrl = urlIndex >= 0 ? process.argv[urlIndex + 1] : undefined
 
@@ -26,10 +27,12 @@ if (urlIndex >= 0 && serviceUrl === undefined) {
 
 /** @type {Array<[string, string, string[]]>} name, script, extra args */
 const checks = [
-  ['smoke', 'test/smoke.mjs', []],
+  ['smoke', 'test/smoke.mjs', coreOnly ? ['--core'] : []],
+  ['cli', 'scripts/check-cli.mjs', []],
   ['mcp', 'scripts/check-mcp.mjs', []],
   ['typescript', 'scripts/check-typescript.mjs', []],
-  ['vendor', 'scripts/check-vendor.mjs', []],
+  ['go', 'scripts/check-go.mjs', []],
+  ...(coreOnly ? [] : [['vendor', 'scripts/check-vendor.mjs', []]]),
   ['docs', 'scripts/check-docs.mjs', []],
   ['package', 'scripts/check-package.mjs', []],
 ]

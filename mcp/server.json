@@ -1,0 +1,44 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
+  "name": "io.github.yu-hk/koine",
+  "title": "Koine — Polyglot HTTP Contract Bridge",
+  "description": "Extract language-neutral HTTP contracts from OpenAPI (JSON/YAML), Postman, FastAPI, Flask, or Spring, generate typed clients & server skeletons across Java, Python, TypeScript, and Go, and grade API drift.",
+  "version": "1.1.0",
+  "repository": {
+    "url": "https://github.com/Yu-hk/koine",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@local/koine",
+      "version": "1.1.0",
+      "runtimeHint": "node",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "BRIDGE_MCP_ROOT",
+          "description": "Workspace root directory scanned for bridge-contract.json resources (auto-detected via MCP roots when supported).",
+          "isRequired": false
+        },
+        {
+          "name": "BRIDGE_MCP_ALLOWED_HOSTS",
+          "description": "Optional comma-separated host allowlist for remote OpenAPI fetching.",
+          "isRequired": false
+        },
+        {
+          "name": "BRIDGE_MCP_ALLOWED_DIRS",
+          "description": "Optional path-delimited allowlist restricting where bridge_extract and bridge_generate may write.",
+          "isRequired": false
+        },
+        {
+          "name": "BRIDGE_MCP_SANDBOX",
+          "description": "Set to 1 to restrict all file writes strictly to the active workspace roots.",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

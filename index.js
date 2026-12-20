@@ -17,14 +17,12 @@
 
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { compare, discover as discoverApi, extract as extractApi, resolveContract, validateContract } from './lib/engine.js'
+import { TARGETS, compare, discover as discoverApi, extract as extractApi, generate, resolveContract, validateContract } from './lib/engine.js'
 import { registerServiceTool } from './lib/service-tool.js'
-import { generateJavaClient } from './lib/gen-java.js'
-import { generatePythonClient } from './lib/gen-python.js'
-import { diffContracts, severityOf } from './lib/ir.js'
+import { IR_VERSION, severityOf } from './lib/ir.js'
 import { renderDriftMarkdown } from './lib/check.js'
 import {
-  assertWritableTarget, loadContractFile, resolvePath, writeContractFile, writeFiles,
+  assertWritableTarget, loadContractFile, resolvePath, writeContractFile, writeFiles, writeManifest,
 } from './lib/io.js'
 
 /** Plugin name used by loader diagnostics. */
@@ -442,7 +440,7 @@ export function apply(ctx) {
       type: 'object',
       properties: {
         contract: { type: 'string', description: 'Path to a contract JSON file produced by `bridge_extract`.' },
-        target: { type: 'string', enum: ['java-client', 'python-client', 'python-async-client', 'typescript-client', 'java-server', 'python-server', 'python-contract-tests', 'python-client-tests'], description: 'Language and side to generate for; the client targets call another service, the server targets are the skeleton that service implements.' },
+        target: { type: 'string', enum: TARGETS.map(entry => entry.id), description: 'Language and side to generate for; the client targets call another service, the server targets are the skeleton that service implements.' },
         outDir: { type: 'string', description: 'Directory to write into; sources land under language-standard paths.' },
         serviceName: { type: 'string', description: 'Overrides the service name used for class, module, and package names.' },
         packageName: { type: 'string', description: 'Java only: base package. Defaults to com.example.<service>.bridge.' },
@@ -460,7 +458,7 @@ export function apply(ctx) {
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const target = requireString(args, 'target')
-      const targets = ['java-client', 'python-client', 'python-async-client', 'typescript-client', 'java-server', 'python-server', 'python-contract-tests', 'python-client-tests']
+      const targets = TARGETS.map(entry => entry.id)
       if (!targets.includes(target)) {
         throw new Error(`\`target\` must be one of ${targets.join(', ')}`)
       }
@@ -468,7 +466,6 @@ export function apply(ctx) {
       const contract = loadContractFile(contractPath)
       // Refuse a contract this build does not understand instead of generating something that
       // looks right and is subtly wrong.
-      const { IR_VERSION } = await import('./lib/ir.js')
       if (contract.version !== IR_VERSION) {
         throw new Error(
           `contract IR version ${contract.version} does not match this plugin's IR version ${IR_VERSION}; `
@@ -483,25 +480,13 @@ export function apply(ctx) {
         moduleName: optionalString(args, 'moduleName'),
         baseUrl: optionalString(args, 'baseUrl') ?? contract.baseUrl,
       }
-      const { generate } = await import('./lib/engine.js')
       const generated = generate(contract, target, options)
       const files = writeFiles(outDir, generated.files)
 
       // Provenance: which plugin, which IR, which contract produced this code. Committed with the
       // sources so a regenerated tree can be compared instead of guessed at.
-      const fsModule = await import('node:fs')
-      const cryptoModule = await import('node:crypto')
-      const contractText = fsModule.readFileSync(contractPath, 'utf8')
-      const manifest = {
-        plugin: JSON.parse(fsModule.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version,
-        ir: contract.version,
-        contractHash: `sha256:${cryptoModule.createHash('sha256').update(contractText).digest('hex')}`,
-        contractName: contract.name,
-        target,
-        generatedAt: new Date().toISOString(),
-      }
-      const manifestPath = join(outDir, '.bridge-manifest.json')
-      fsModule.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8')
+      const contractText = readFileSync(contractPath, 'utf8')
+      writeManifest(outDir, { contract, contractText, target })
       return {
         ok: true,
         target,
@@ -654,7 +639,19 @@ export function apply(ctx) {
     timeoutMs: 60_000,
     isConcurrencySafe: () => true,
     async execute(args, exec) {
-      const resolved = await sessionPath(ctx, exec.agent, requireString(args, 'contract'))
+      const raw = requireString(args, 'contract')
+      if (/^https?:\/\//i.test(raw)) {
+        const { contract } = await resolveContract(raw, { label: 'contract' })
+        const { ok, errors } = validateContract(contract)
+        return {
+          path: raw,
+          ok,
+          routes: (contract.operations ?? []).length,
+          models: (contract.models ?? []).length,
+          errors,
+        }
+      }
+      const resolved = await sessionPath(ctx, exec.agent, raw)
       // Read a plain file raw: a contract with a bad version has to come back as a fixable problem
       // rather than as an exception raised while loading it.
       const isFile = existsSync(resolved) && statSync(resolved).isFile()

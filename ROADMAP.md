@@ -79,6 +79,19 @@ finished in one pass without re-discovery.
   recording stub and asserts method, path, query, headers, content type and body presence — the
   reverse direction of `python-contract-tests`. Breaking the client (dropping a header) fails the
   suite and names the header.
+- **OpenAPI YAML support and 3.1 nullable fix.** Added the zero-dependency `lib/yaml.js` parser so
+  `discover` and `extract` (local and remote) parse `.yaml`/`.yml` directly with `high` trust,
+  expanded nested `allOf` inheritance recursively, and fixed OpenAPI 3.1 `type: ["string", "null"]`
+  unwrapping. Verified by `test/smoke.mjs --core` and `scripts/check-cli.mjs`.
+- **Standalone `koine` CLI and declarative sync.** Added `bin/koine.mjs` and `lib/sync.js`
+  (`koine.config.json`) with incremental `.bridge-manifest.json` skipping and `--check` CI gating,
+  aligned MCP server behaviour with the plugin (overwrite protection, manifest provenance, `isError`
+  gate), and split tests into `--core` (runtime-free) and full runtime modes. Verified by
+  `scripts/check-cli.mjs` (11/11) and `scripts/check-mcp.mjs` (18/18).
+- **Go client & TypeScript server targets.** Added `go-client` (`lib/gen-go.js`, Go 1.22+ stdlib
+  only with SSE `EventStream`, multipart, auth & unions) and `typescript-server` (`lib/gen-server.js`,
+  typed `Handlers` interface + Web Fetch router), expanding `TARGETS` to 10 targets across plugin,
+  MCP, and CLI. Verified by `test/smoke.mjs --core` and `scripts/check-cli.mjs`.
 
 ## Remaining
 

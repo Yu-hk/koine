@@ -46,9 +46,9 @@ The same engine is also exposed over MCP for other AI clients: see `mcp/README.m
 
 | Tool | Purpose |
 | --- | --- |
-| `bridge_discover` | Where is the document? Scans a project (`projectDir` + optional `keywords`) or probes a running service (`url`) and returns every candidate with evidence: which keyword matched where, route count, and a trust level. OpenAPI/Swagger JSON is `high`, Markdown is `pointer-only`, YAML is `unsupported`. It never picks one for you. |
-| `bridge_extract` | Service -> contract. Reads FastAPI, Flask or Spring source, an exported `openapi.json`, a Postman collection, or a running service's own document (`url`, with optional `headers`). When a machine-readable document exists it wins, because it describes what is deployed. |
-| `bridge_generate` | Contract -> code. Clients: `java-client` (Spring `RestClient` plus Jackson records), `python-client` (standard library only), `python-async-client` (httpx, for an await-based codebase), `typescript-client` (`fetch` plus interfaces, streaming endpoints as async generators). Server skeletons: `java-server` (Spring MVC interface plus records), `python-server` (FastAPI router plus pydantic models), and tests: `python-contract-tests` (checks a service's responses against the contract, run with `BRIDGE_BASE_URL`), `python-client-tests` (drives the generated client against a recording stub and asserts the requests it sends). |
+| `bridge_discover` | Where is the document? Scans a project (`projectDir` + optional `keywords`) or probes a running service (`url`) and returns every candidate with evidence: which keyword matched where, route count, and a trust level. OpenAPI/Swagger JSON and YAML are `high`, Markdown is `pointer-only`. It never picks one for you. |
+| `bridge_extract` | Service -> contract. Reads FastAPI, Flask or Spring source, an exported `openapi.json`/`openapi.yaml`, a Postman collection, or a running service's own document (`url`, with optional `headers`). When a machine-readable document exists it wins, because it describes what is deployed. |
+| `bridge_generate` | Contract -> code. Clients: `java-client` (Spring `RestClient` plus Jackson records), `python-client` (standard library only), `python-async-client` (httpx, for an await-based codebase), `typescript-client` (`fetch` plus interfaces, streaming endpoints as async generators), `go-client` (Go 1.22+ standard library only, SSE `EventStream`, multipart & auth). Server skeletons: `java-server` (Spring MVC interface plus records), `python-server` (FastAPI router plus pydantic models), `typescript-server` (framework-agnostic typed `Handlers` interface plus Web Fetch router), and tests: `python-contract-tests` (checks a service's responses against the contract, run with `BRIDGE_BASE_URL`), `python-client-tests` (drives the generated client against a recording stub and asserts the requests it sends). |
 | `bridge_check` | Contract vs contract. Reports route, parameter, request/response and model differences, each graded breaking, additive or cosmetic. |
 | `bridge_validate` | A contract vs the contract rules. One-line errors that name each problem, for a contract composed by hand or by a model. Extracts nothing, writes nothing. |
 | `bridge_service` | Lifecycle for the Python service bundled inside this plugin: `start`, `stop`, `restart`, `status`. No Docker and no system Python; `detached` lets it outlive the editor session. |
@@ -64,15 +64,15 @@ bridge_discover({ url: "http://127.0.0.1:8080" })                      // probe 
 ```
 
 Each candidate comes with `trust` and the reason it matched. A `pointer-only` row is a hint
-where to look, never a contract source; `unsupported` means the document exists but this plugin
-cannot parse it (YAML today).
+where to look, never a contract source. OpenAPI/Swagger documents in both JSON and YAML are parsed
+directly.
 
 **1. Decide where the contract comes from.** Three options, in order of preference:
 
 | Source | Call | When |
 | --- | --- | --- |
 | A running service | `bridge_extract({ url, outFile?, headers? })` | The service is deployed; this reflects what is really serving |
-| An exported document | `bridge_extract({ projectDir })` with `openapi.json` or `swagger.json` in the root | A document is committed or published |
+| An exported document | `bridge_extract({ projectDir })` with `openapi.json`/`.yaml` or `swagger.json`/`.yaml` in the root | A document is committed or published |
 | A Postman collection | `bridge_extract({ projectDir: ".../x.postman_collection.json" })` | Only artifacts of the API exist; routes are reliable, response models are `json` |
 | Source code | `bridge_extract({ projectDir })` | Neither exists yet; the extractor reads FastAPI, Flask or Spring |
 
@@ -294,11 +294,9 @@ exposes exactly that through `bridge_service`.
   security schemes), but token refresh and rotation stay the caller's job.
 - Each generated Python package defines its own error classes, so two clients in one
   process are caught separately (`BridgeHttpError` from each package).
-- **Enums degrade to plain strings.** A `type: string` schema with `enum` values (or a
-  Java `enum` / Python `Enum`) becomes `string` in the contract, so generated clients take
-  a free-form string and generated servers declare `String`/`str`. Detecting the value set
-  and emitting `enum`/`Enum` types is designed but not implemented; until then treat enum
-  validation as the caller's job. `bridge_check` therefore cannot see a widened enum.
+- **Enums are modelled, and widening them is breaking.** Named `enum` components become native
+  `enum` / `Enum` / literal union types, and scalar fields keep their value set so `bridge_check`
+  flags any value-set change (including widening, which can break older clients).
 - **Postman collections are `partial`.** A collection records examples, not schemas: routes,
   methods, path and query parameters are extracted reliably, a JSON request sample yields a
   one-level input model, and every response type is `json`. The contract says so in `warnings`;
@@ -319,11 +317,30 @@ exposes exactly that through `bridge_service`.
   skeletons name the declared errors in a doc comment. There is still no RFC 7807
   problem-details parsing: the envelope is decoded as the model you declare, field by field.
 
+## CLI and declarative sync
+
+The same zero-dependency engine is also exposed as a standalone CLI (`bin/koine.mjs`) for local
+terminals and CI/CD gates:
+
+```sh
+koine discover --dir ./api
+koine extract  --dir ./api --out ./bridge-contract.json
+koine generate --contract ./bridge-contract.json --target typescript-client --out ./web/api
+koine check    ./baseline.json ./candidate.json --fail-on breaking   # exits 1 when gate trips
+koine validate ./bridge-contract.json
+koine sync     --config ./koine.config.json                          # incremental via .bridge-manifest.json
+koine sync     --config ./koine.config.json --check                  # CI check: exits 1 if stale
+```
+
 ## Layout
 
 ```
 index.js              tool registration and result rendering
+bin/koine.mjs         standalone CLI (discover, extract, generate, check, validate, sync)
+mcp/server.mjs        zero-dependency stdio MCP server
 lib/ir.js             neutral contract format, type canonicalization, drift diff
+lib/yaml.js           zero-dependency YAML 1.2 subset parser for OpenAPI specs
+lib/sync.js           declarative koine.config.json sync with manifest hash skipping
 lib/fastapi-scan.js   FastAPI/Pydantic source scanner
 lib/fastapi-extract.js FastAPI → contract (router prefixes, parameter roles, model bases)
 lib/flask-scan.js     Flask AST-free source scanner
@@ -333,7 +350,7 @@ lib/extract.js        framework detection and dispatch
 lib/gen-java.js       contract → Java client
 lib/gen-python.js     contract → Python client
 lib/check.js          drift report rendering
-lib/io.js             contract load/save and safe output-directory handling
+lib/io.js             contract load/save, manifest provenance and safe output-directory handling
 lib/naming.js         identifier casing for both target languages
-scripts/              verify-all, plus the individual checks it runs
+scripts/              verify-all (--core for runtime-free CI), plus individual checks
 ```

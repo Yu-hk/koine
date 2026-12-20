@@ -39,9 +39,9 @@ bridge_check({ contractA: "contract.json", contractB: "D:/work/api" })
 
 | 工具 | 用途 |
 | --- | --- |
-| `bridge_discover` | **文档在哪？** 扫描项目（`projectDir` + 可选 `keywords`）或探测运行中的服务（`url`），返回每个候选及其证据：关键词命中在哪、路由数、信任级别。OpenAPI/Swagger JSON 为 `high`，Markdown 为 `pointer-only`，YAML 为 `unsupported`。**它不会替你选。** |
-| `bridge_extract` | 服务 → 契约。读取 FastAPI / Flask / Spring 源码、导出的 `openapi.json`、Postman 集合，或运行中服务自述的文档（`url`，可带 `headers`）。存在机器可读文档时优先使用，因为它描述的是实际部署。 |
-| `bridge_generate` | 契约 → 代码。客户端：`java-client`（Spring `RestClient` + Jackson record）、`python-client`（仅标准库）、`python-async-client`（httpx，用于 await 风格代码库）、`typescript-client`（`fetch` + 接口，流式端点生成异步生成器）。服务端骨架：`java-server`（Spring MVC 接口 + record）、`python-server`（FastAPI 路由 + pydantic 模型），以及测试：`python-contract-tests`（校验服务返回是否符合契约，用 `BRIDGE_BASE_URL` 指向服务）、`python-client-tests`（驱动生成的客户端对着记录请求的桩服务跑，断言它发出的请求）。 |
+| `bridge_discover` | **文档在哪？** 扫描项目（`projectDir` + 可选 `keywords`）或探测运行中的服务（`url`），返回每个候选及其证据：关键词命中在哪、路由数、信任级别。OpenAPI/Swagger JSON 与 YAML 均为 `high`，Markdown 为 `pointer-only`。**它不会替你选。** |
+| `bridge_extract` | 服务 → 契约。读取 FastAPI / Flask / Spring 源码、导出的 `openapi.json`/`openapi.yaml`、Postman 集合，或运行中服务自述的文档（`url`，可带 `headers`）。存在机器可读文档时优先使用，因为它描述的是实际部署。 |
+| `bridge_generate` | 契约 → 代码。客户端：`java-client`（Spring `RestClient` + Jackson record）、`python-client`（仅标准库）、`python-async-client`（httpx，用于 await 风格代码库）、`typescript-client`（`fetch` + 接口，流式端点生成异步生成器）、`go-client`（纯 Go 1.22+ 标准库，支持 SSE `EventStream`、multipart 与鉴权）。服务端骨架：`java-server`（Spring MVC 接口 + record）、`python-server`（FastAPI 路由 + pydantic 模型）、`typescript-server`（框架无关的强类型 `Handlers` 接口 + 标准 Web Fetch 路由分发器），以及测试：`python-contract-tests`（校验服务返回是否符合契约，用 `BRIDGE_BASE_URL` 指向服务）、`python-client-tests`（驱动生成的客户端对着记录请求的桩服务跑，断言它发出的请求）。 |
 | `bridge_check` | 契约 vs 契约。报告路由、参数、请求/响应与模型差异，每条标注 breaking / additive / cosmetic。`failOn` 可把比对变成门禁。 |
 | `bridge_validate` | 契约 vs 契约规则。逐条列出问题并注明位置，用于手写或模型生成的契约。不提取、不写文件。 |
 | `bridge_service` | 插件内置 Python 服务的生命周期：`start` / `stop` / `restart` / `status`。不需要 Docker、不需要系统 Python；`detached` 可让它脱离编辑器会话存活。 |
@@ -55,14 +55,14 @@ bridge_discover({ projectDir: "D:/work/api", keywords: ["orders"] })   // 扫目
 bridge_discover({ url: "http://127.0.0.1:8080" })                      // 探服务
 ```
 
-每个候选都带 `trust` 与命中原因。`pointer-only` 只是线索，永远不是契约来源；`unsupported` 表示文档存在但本插件无法解析（目前是 YAML）。
+每个候选都带 `trust` 与命中原因。`pointer-only` 只是线索，永远不是契约来源；JSON 与 YAML 格式的 OpenAPI/Swagger 文档均可直接解析。
 
 **1. 决定契约来源**（优先级从高到低）：
 
 | 来源 | 调用方式 | 适用 |
 | --- | --- | --- |
 | 运行中的服务 | `bridge_extract({ url, outFile?, headers? })` | 服务已部署，反映真实接口 |
-| 导出的文档 | `bridge_extract({ projectDir })`（根目录有 `openapi.json` / `swagger.json`） | 文档已提交或发布 |
+| 导出的文档 | `bridge_extract({ projectDir })`（根目录有 `openapi.json`/`.yaml` 或 `swagger.json`/`.yaml`） | 文档已提交或发布 |
 | Postman 集合 | `bridge_extract({ projectDir: ".../x.postman_collection.json" })` | 只有接口产物；路由可靠，响应模型退化为 `json` |
 | 源码 | `bridge_extract({ projectDir })` | 以上都没有；读取 FastAPI / Flask / Spring |
 
@@ -182,13 +182,29 @@ for await (const chunk of client.streamThread(id)) {
 - 生成物禁止手改——改契约，重新生成。
 - 内置运行时仅 Windows x64；其他平台见 `PLATFORMS.md`。
 
+## 独立 CLI 与声明式同步
+
+同一套零依赖内核也通过独立命令行工具 `koine`（`bin/koine.mjs`）暴露，便于本地终端开发与 CI/CD 门禁集成：
+
+```sh
+koine discover --dir ./api
+koine extract  --dir ./api --out ./bridge-contract.json
+koine generate --contract ./bridge-contract.json --target typescript-client --out ./web/api
+koine check    ./baseline.json ./candidate.json --fail-on breaking   # 门禁触发返回退出码 1
+koine validate ./bridge-contract.json
+koine sync     --config ./koine.config.json                          # 结合 .bridge-manifest.json 增量跳过
+koine sync     --config ./koine.config.json --check                  # CI 过期检测：存在过期产物返回 1
+```
+
 ## 目录
 
 ```
 index.js              工具注册与参数处理
-lib/                  契约 IR、提取器、生成器、发现、diff、sidecar
+bin/koine.mjs         独立 CLI（discover / extract / generate / check / validate / sync）
+mcp/server.mjs        零依赖 stdio MCP 服务器
+lib/                  契约 IR、提取器、生成器、YAML 解析、声明式同步、发现、diff、sidecar
 service/              LangGraph 服务（检查点、暂停、编排回调）
-scripts/              verify-all，以及它逐个运行的检查
+scripts/              verify-all（支持 --core 无运行时模式），以及它逐个运行的检查
 docs/                 ADDING-A-LANGUAGE.md、INTEGRATING.md
 runtime/ vendor/      自带解释器与依赖（不入 git，按 VENDOR.md 重建）
 ```

@@ -17,6 +17,42 @@ Version discipline: a change to **generated** or **service** that a consumer can
 minor or major bump; a fix that leaves both unchanged is a patch. IR changes, and any removal of a
 tool argument, are major and need a migration note.
 
+## Unreleased
+
+### Generated code
+
+- **`go-client` target.** Added `lib/gen-go.js`, emitting a zero-dependency Go 1.22+ client
+  (`go.mod`, `models.go`, `client.go`, `README-BRIDGE.md`) with structs/nullable pointers, enums,
+  discriminated union interfaces, `multipart/form-data`, SSE `EventStream`, security credentials,
+  and generic `DecodeError[T]`.
+- **`typescript-server` target.** Added `generateTypeScriptServer` in `lib/gen-server.js`, emitting
+  `models.ts`, `server.ts` (typed `<Service>Handlers` interface, `ROUTES` metadata, and a
+  framework-agnostic Web Fetch `create<Service>Router`), and `README-BRIDGE.md`.
+
+### Tools
+
+- **Zero-dependency OpenAPI YAML support.** Added `lib/yaml.js` so `openapi.yaml` / `openapi.yml` /
+  `swagger.yaml` / `swagger.yml` (both local files and remote `/openapi.yaml` probes) are parsed
+  directly with `high` trust instead of being marked `unsupported`. `modelsOf` also expands nested
+  multi-level `allOf` inheritance recursively with cycle detection.
+- **Standalone `koine` CLI & declarative sync (`koine.config.json`).** Added `bin/koine.mjs`
+  (`discover`, `extract`, `generate`, `check`, `validate`, `sync`) and `lib/sync.js` with standard
+  CI exit codes (`0` pass, `1` gate/validation/stale check failure, `2` usage/runtime error) and
+  incremental skipping via `.bridge-manifest.json` contract hashes.
+- **OpenAPI 3.1 nullable type array fix.** `typeOf` in `lib/openapi.js` now unwraps `type: ["string", "null"]`
+  before mapping scalars instead of falling back to `json`.
+- **MCP & plugin parity.** Aligned `mcp/server.mjs` with `index.js`: `bridge_generate` enforces
+  `assertWritableTarget` with `overwrite`, writes `.bridge-manifest.json`, and reports the numeric
+  file count; `bridge_extract` defaults to writing inside `projectDir`; `bridge_check` includes
+  drift details and returns MCP `isError: true` when `failOn` trips. Fixed `bridge_validate` URL
+  handling in `index.js`.
+
+### Repository
+
+- **Core vs runtime test split.** `test/smoke.mjs --core` and `scripts/verify-all.mjs --core` run
+  the full contract/CLI/MCP/docs verification without requiring the bundled Windows Python runtime
+  or `vendor/`. Added `scripts/check-cli.mjs` and npm scripts in `package.json`.
+
 ## 1.1.0
 
 ### Generated code

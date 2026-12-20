@@ -24,6 +24,7 @@ import { generateJavaServer, generatePythonServer } from '../lib/gen-server.js'
 import { generateTypeScriptClient } from '../lib/gen-typescript.js'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
+const coreOnly = process.argv.includes('--core')
 const work = mkdtempSync(join(tmpdir(), 'polyglot-bridge-'))
 // The bundled interpreter for this platform, used by the contract-test round trip below.
 const runtimeDir = join(here, '..', 'runtime', `${process.platform}-${process.arch}`)
@@ -127,6 +128,49 @@ check('fastapi: body model and status', () => {
   const create = fastapi.contract.operations.find(operation => operation.method === 'POST')
   expect(create.requestBody?.kind === 'ref' && create.requestBody.name === 'Order', 'body model missing')
   expect(create.responses[0].status === 201, `status ${create.responses[0].status}`)
+})
+
+check('fastapi: header aliases, nullable fields and explicit errors survive extraction', () => {
+  write('tickets/app.py', [
+    'from fastapi import FastAPI, Header, status',
+    'from typing import Annotated, Optional, Union',
+    'from pydantic import BaseModel',
+    'app = FastAPI()',
+    'class Ticket(BaseModel):',
+    '    priority: str | None = None',
+    '    status: str = "open"',
+    '    assigned: Optional[int]',
+    '    labels: list[str | None]',
+    '    source: Union[str, None] = None',
+    'class Problem(BaseModel):',
+    '    detail: str',
+    '@app.post("/tickets/{ticket_id}/close", response_model=Ticket,',
+    '          responses={404: {"description": "Missing, ticket: not found"},',
+    '                     status.HTTP_409_CONFLICT: {"model": Problem}})',
+    'def close(ticket_id: str, x_operator: str = Header(..., alias="X-Operator-Id"),',
+    '          x_trace: str = Header(), x_team: str = Header(default="ops", convert_underscores=False)):',
+    '    return {}',
+    '@app.get("/tickets")',
+    'def read(x_user: Annotated[str, Header(alias="X-User")] = None):',
+    '    return []',
+  ].join('\n'))
+  const { contract } = extractContract(join(work, 'tickets'))
+  const fields = contract.models.find(model => model.name === 'Ticket').fields
+  const field = name => fields.find(item => item.name === name)
+  expect(!field('priority').required && field('priority').nullable && field('priority').type.name === 'string', 'priority shape')
+  expect(!field('status').required && !field('status').nullable, 'non-null default')
+  expect(field('assigned').required && field('assigned').nullable, 'nullable but required')
+  expect(!field('labels').nullable && field('labels').type.kind === 'list', 'nullable item must not make list nullable')
+  expect(field('source').nullable && field('source').type.name === 'string', 'nullable union')
+  const [close, read] = contract.operations
+  const [, operator, trace, team] = close.params
+  expect(operator.in === 'header' && operator.required && operator.name === 'X-Operator-Id', 'operator header alias')
+  expect(trace.name === 'x-trace' && trace.required, 'default dash conversion')
+  expect(team.name === 'x_team' && !team.required && team.default === 'ops', 'header default')
+  expect(read.params[0].in === 'header' && read.params[0].name === 'X-User' && !read.params[0].required, 'annotated header')
+  expect(close.responses.length === 1 && close.responses[0].status === 200, 'preserve primary response')
+  expect(close.errors[0].status === 404 && close.errors[0].type.name === 'json', 'untyped error body')
+  expect(close.errors[1].status === 409 && close.errors[1].type.name === 'Problem', 'typed error body')
 })
 
 // --- diff ---------------------------------------------------------------------
@@ -486,18 +530,189 @@ check('python client: package with stdlib only', () => {
 })
 
 // --- bundled runtime ----------------------------------------------------------
-check('runtime: interpreter and vendor present', () => {
-  expect(bundled(), 'bundled() reported missing pieces')
+if (coreOnly) {
+  console.log('SKIP runtime/vendor checks (--core)')
+} else {
+  check('runtime: interpreter and vendor present', () => {
+    expect(bundled(), 'bundled() reported missing pieces')
+  })
+
+  check('vendor: matches vendor-lock.json', () => {
+    execFileSync(process.execPath, [join(here, '..', 'scripts', 'check-vendor.mjs')], { stdio: 'pipe' })
+  })
+}
+
+check('openapi 3.1: nullable type array preserves inner scalar type', () => {
+  const contract = contractFromOpenApi({
+    openapi: '3.1.0',
+    info: { title: 'nullable-31' },
+    paths: {
+      '/items': {
+        get: {
+          operationId: 'listItems',
+          responses: {
+            200: {
+              description: 'ok',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/Item' } } },
+            },
+          },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Item: {
+          type: 'object',
+          required: ['id'],
+          properties: {
+            id: { type: 'string' },
+            nickname: { type: ['string', 'null'] },
+            retries: { type: ['integer', 'null'] },
+            mixed: { type: ['string', 'integer'] },
+          },
+        },
+      },
+    },
+  }, 'nullable-31')
+  const item = contract.models.find(model => model.name === 'Item')
+  expect(item !== undefined, 'Item model missing')
+  const byName = Object.fromEntries(item.fields.map(field => [field.name, field]))
+  expect(describeType(byName.nickname.type) === 'string' && byName.nickname.nullable === true, `nickname=${JSON.stringify(byName.nickname)}`)
+  expect(describeType(byName.retries.type) === 'int' && byName.retries.nullable === true, `retries=${JSON.stringify(byName.retries)}`)
+  expect(describeType(byName.mixed.type) === 'json', `mixed=${JSON.stringify(byName.mixed)}`)
 })
 
-check('vendor: matches vendor-lock.json', () => {
-  execFileSync(process.execPath, [join(here, '..', 'scripts', 'check-vendor.mjs')], { stdio: 'pipe' })
+check('openapi yaml: parses YAML spec with nested allOf inheritance', () => {
+  const yamlDir = join(work, 'yaml-spec-test')
+  mkdirSync(yamlDir, { recursive: true })
+  writeFileSync(join(yamlDir, 'openapi.yaml'), [
+    'openapi: 3.1.0',
+    'info:',
+    '  title: YAML Demo',
+    'paths:',
+    '  /ping:',
+    '    get:',
+    '      operationId: ping',
+    '      responses:',
+    '        "200":',
+    '          description: ok',
+    '          content:',
+    '            application/json:',
+    '              schema:',
+    '                $ref: "#/components/schemas/Child"',
+    'components:',
+    '  schemas:',
+    '    GrandParent:',
+    '      type: object',
+    '      required: [id]',
+    '      properties:',
+    '        id: { type: string }',
+    '    Parent:',
+    '      allOf:',
+    '        - $ref: "#/components/schemas/GrandParent"',
+    '        - type: object',
+    '          properties:',
+    '            tag: { type: [string, "null"] }',
+    '    Child:',
+    '      allOf:',
+    '        - $ref: "#/components/schemas/Parent"',
+    '        - type: object',
+    '          properties:',
+    '            count: { type: integer }',
+  ].join('\n'), 'utf8')
+  const { contract } = extractOpenApi(yamlDir)
+  expect(contract.operations.length === 1 && contract.operations[0].path === '/ping', 'yaml route missing')
+  const child = contract.models.find(model => model.name === 'Child')
+  const fields = Object.fromEntries((child?.fields ?? []).map(f => [f.name, f]))
+  expect(fields.id?.required === true && describeType(fields.id.type) === 'string', 'grandparent field missing')
+  expect(fields.tag?.nullable === true && describeType(fields.tag.type) === 'string', 'parent nullable field missing')
+  expect(describeType(fields.count?.type) === 'int', 'child field missing')
+})
+
+check('go client: stdlib client, models, enums, unions, SSE and auth', () => {
+  const contract = makeContract({
+    kind: 'openapi',
+    name: 'payments',
+    baseUrl: 'http://127.0.0.1:8080',
+    security: [
+      { name: 'bearerAuth', type: 'http', scheme: 'bearer', param: 'Authorization' },
+      { name: 'basicAuth', type: 'http', scheme: 'basic', param: 'Authorization' },
+    ],
+    securityDefault: ['bearerAuth'],
+    models: [
+      { name: 'State', kind: 'enum', values: ['open', 'closed'] },
+      { name: 'Card', fields: [{ name: 'last4', type: { kind: 'scalar', name: 'string' }, required: true }] },
+      { name: 'Cash', fields: [{ name: 'currency', type: { kind: 'scalar', name: 'string' }, required: true }] },
+      { name: 'Payment', kind: 'union', discriminator: 'kind', variants: [{ name: 'Card', tag: 'card' }, { name: 'Cash', tag: 'cash' }] },
+      { name: 'Order', fields: [
+        { name: 'id', type: { kind: 'scalar', name: 'string' }, required: true },
+        { name: 'note', type: { kind: 'scalar', name: 'string' }, required: false, nullable: true },
+        { name: 'state', type: { kind: 'ref', name: 'State' }, required: true },
+      ] },
+      { name: 'UploadRequest', fields: [
+        { name: 'file', type: { kind: 'scalar', name: 'bytes' }, required: true },
+        { name: 'label', type: { kind: 'scalar', name: 'string' }, required: false },
+      ] },
+    ],
+    operations: [
+      {
+        id: 'getOrder',
+        method: 'GET',
+        path: '/orders/{id}',
+        summary: 'Fetch an order',
+        params: [
+          { in: 'path', name: 'id', type: { kind: 'scalar', name: 'string' }, required: true },
+          { in: 'header', name: 'X-Trace', type: { kind: 'scalar', name: 'string' }, required: false },
+        ],
+        responses: [{ status: 200, type: { kind: 'ref', name: 'Order' } }],
+        errors: [{ status: 404, type: { kind: 'scalar', name: 'json' } }],
+      },
+      {
+        id: 'uploadReceipt',
+        method: 'POST',
+        path: '/orders/upload',
+        params: [],
+        requestBody: { kind: 'ref', name: 'UploadRequest' },
+        requestContentType: 'multipart/form-data',
+        responses: [{ status: 204, type: { kind: 'scalar', name: 'void' } }],
+      },
+      {
+        id: 'streamEvents',
+        method: 'GET',
+        path: '/orders/events',
+        params: [],
+        streaming: true,
+        responses: [{ status: 200, type: { kind: 'scalar', name: 'void' } }],
+      },
+    ],
+  })
+  const generated = generate(contract, 'go-client', { serviceName: 'payments' })
+  const byPath = Object.fromEntries(generated.files.map(file => [file.path, file.content]))
+  expect(typeof byPath['go.mod'] === 'string' && byPath['go.mod'].includes('go 1.22'), 'go.mod missing')
+  expect(byPath['models.go'].includes('type State string'), 'go enum missing')
+  expect(byPath['models.go'].includes('type Payment interface'), 'go union interface missing')
+  expect(byPath['models.go'].includes('func (Card) isPayment()'), 'go union marker missing')
+  expect(byPath['models.go'].includes('Note *string `json:"note,omitempty"`'), 'go nullable pointer missing')
+  expect(byPath['client.go'].includes('type EventStream struct'), 'go SSE EventStream missing')
+  expect(byPath['client.go'].includes('multipart.NewWriter'), 'go multipart missing')
+  expect(byPath['client.go'].includes('base64.StdEncoding.EncodeToString'), 'go basic auth encoding missing')
+  expect(byPath['client.go'].includes('DecodeError[T any]'), 'go DecodeError missing')
+})
+
+check('typescript server: handlers interface and fetch router', () => {
+  const generated = generate(flask.contract, 'typescript-server', { serviceName: 'orders' })
+  const byPath = Object.fromEntries(generated.files.map(file => [file.path, file.content]))
+  expect(typeof byPath['models.ts'] === 'string', 'models.ts missing')
+  expect(byPath['server.ts'].includes('export interface OrdersHandlers'), 'Handlers interface missing')
+  expect(byPath['server.ts'].includes('export function createOrdersRouter'), 'Fetch router factory missing')
+  expect(byPath['server.ts'].includes('export const ROUTES: readonly RouteMeta[]'), 'ROUTES table missing')
+  expect(typeof byPath['README-BRIDGE.md'] === 'string', 'README-BRIDGE.md missing')
 })
 
 check('engine: hosts get the same results as the direct modules', () => {
   // The engine exists so a host adapter (DSH today, MCP later) cannot drift from the modules it
   // wraps. These assertions are the contract between them.
-  expect(TARGETS.length === 8, `targets ${TARGETS.length}`)
+  expect(TARGETS.length === 10, `targets ${TARGETS.length}`)
 
   // engine.extract is asynchronous, so it is exercised in the awaited block at the end of this
   // file; a synchronous body here would silently drop the assertion.
@@ -993,7 +1208,9 @@ try {
 // contract, and run the suite with the bundled interpreter. This is the only check that proves the
 // generated tests actually execute, and it uses spawn rather than a synchronous wait because the
 // mock server lives in this process: blocking here would stop it answering.
-try {
+if (coreOnly) {
+  console.log('SKIP contract tests round-trip (--core)')
+} else try {
   const contract = {
     version: 1,
     kind: 'openapi',
@@ -1047,6 +1264,7 @@ try {
     let output = ''
     child.stdout.on('data', chunk => { output += chunk })
     child.stderr.on('data', chunk => { output += chunk })
+    child.on('error', err => resolve({ code: 1, output: err.message }))
     child.on('close', code => resolve({ code, output }))
   })
   await new Promise(resolve => server.close(resolve))
@@ -1069,6 +1287,7 @@ try {
     let output = ''
     child.stdout.on('data', chunk => { output += chunk })
     child.stderr.on('data', chunk => { output += chunk })
+    child.on('error', err => resolve({ code: 1, output: err.message }))
     child.on('close', code => resolve({ code, output }))
   })
   await new Promise(resolve => mutant.close(resolve))

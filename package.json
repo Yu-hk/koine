@@ -4,7 +4,19 @@
   "private": true,
   "type": "module",
   "bin": {
+    "koine": "./bin/koine.mjs",
     "koine-mcp": "./mcp/server.mjs"
+  },
+  "scripts": {
+    "test": "node test/smoke.mjs --core",
+    "test:core": "node test/smoke.mjs --core",
+    "test:runtime": "node test/smoke.mjs",
+    "verify": "node scripts/verify-all.mjs",
+    "verify:core": "node scripts/verify-all.mjs --core",
+    "check:cli": "node scripts/check-cli.mjs",
+    "check:go": "node scripts/check-go.mjs",
+    "check:mcp": "node scripts/check-mcp.mjs",
+    "check:docs": "node scripts/check-docs.mjs"
   },
   "description": "Koine: one contract, many languages. Extract a language-neutral HTTP contract, generate clients and server skeletons, and grade drift.",
   "exports": {
@@ -17,6 +29,7 @@
   },
   "files": [
     "index.js",
+    "bin/",
     "lib/",
     "mcp/",
     "locale/*.json",

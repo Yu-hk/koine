@@ -24,6 +24,9 @@
 - **CHANGELOG 影响标签。** 每条变更标注 generated / service / tool / docs，项目据此判断升级是否需要重新生成。
 - **边界语义，全部由运行代码验证。** header 参数在四类客户端、契约测试与两种骨架里都真正到达线上；`basic` 凭据只编码一次（调用方传 `user:password`）；契约测试可按方案给凭据；`nullable` 与 `required` 分开建模（`str | None`、`string | null`、Java 装箱类型）；非 JSON 响应体是 `bytes`（Python `bytes`、TypeScript `ArrayBuffer`、Java `byte[]`）；multipart 请求体四类客户端都能发、两种骨架都能收（生成的测试驱动真实文件部件）；SSE 被解析成事件负载而非原始块；分页约定被记录并由迭代器遍历。每项都有 smoke 断言，涉及线上格式的还对着检查字节的 mock 实跑过。
 - **客户端侧契约测试。** `python-client-tests` 驱动生成的客户端对着记录请求的桩服务跑，断言方法、路径、查询、请求头、内容类型与请求体是否存在——是 `python-contract-tests` 的反方向。破坏客户端（丢掉一个请求头）会让套件失败并指名缺失的头。
+- **OpenAPI YAML 支持与 3.1 可空修复。** 新增零依赖 `lib/yaml.js` 解析器，`discover` 与 `extract`（本地及远程）全面支持 `.yaml`/`.yml`，并支持多层 `allOf` 继承与 OpenAPI 3.1 `type: ["string", "null"]` 解包。验证：`test/smoke.mjs --core` 与 `scripts/check-cli.mjs` 实测通过。
+- **独立 `koine` CLI 与声明式增量同步。** 新增 `bin/koine.mjs` 与 `lib/sync.js`（`koine.config.json`），支持 `discover`/`extract`/`generate`/`check`/`validate`/`sync` 及 `--check` 过期门禁，并对齐了 MCP 服务器与插件的覆写保护、manifest 与门禁语义；同时将测试拆分为 `--core` 无运行时模式与全量运行时模式。验证：`scripts/check-cli.mjs`（11/11）与 `scripts/check-mcp.mjs`（18/18）全绿。
+- **Go 客户端与 TypeScript 服务端目标。** 新增 `go-client`（`lib/gen-go.js`，纯 Go 1.22+ 标准库，支持 SSE `EventStream`、multipart、鉴权与联合）与 `typescript-server`（`lib/gen-server.js`，强类型 `Handlers` 接口 + Web Fetch 路由分发器），全链路目标数扩展至 10 个。验证：`test/smoke.mjs --core` 与 `scripts/check-cli.mjs` 全绿。
 
 ## 剩余
 
